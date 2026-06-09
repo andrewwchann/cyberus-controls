@@ -20,6 +20,12 @@ import sys
 from pathlib import Path
 from typing import Dict, Tuple
 
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import termios
+    import tty
+
 import read_cervo_pos
 import calculator_left_legs
 import calculator_right_legs
@@ -90,6 +96,23 @@ def _find_image(image_dir: Path, leg: str) -> Path | None:
     return None
 
 
+def _read_key() -> str:
+    """Read one keypress without waiting for Enter."""
+    if sys.platform == "win32":
+        ch = msvcrt.getwch()
+    else:
+        fd = sys.stdin.fileno()
+        old = termios.tcgetattr(fd)
+        try:
+            tty.setraw(fd)
+            ch = sys.stdin.read(1)
+        finally:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old)
+    if ch in ("\r", "\n"):
+        return "\r"
+    return ch.lower()
+
+
 def _prompt_offset(label: str, servo_id: int) -> float:
     while True:
         raw = input(f"Enter calibrated PWM offset for {label} (servo ID {servo_id}): ").strip()
@@ -129,10 +152,10 @@ def _process_leg(
         print("Failed to read positions. Skipping this leg.")
         return
 
-    input("Enter those values into the Hiwonder Bus Servo Control app, then press Enter to continue...")
-
-    print("\nNow that you have the leg ready to move into calibration position you can click the slider in the control app and use the left and right arrow keys to move the motors.")
-    input("\nNext I am going to show you the target pose image for this leg. Move the motor until it matches the pose as closely as possible, then press Enter to continue...")
+    # input("Enter those values into the Hiwonder Bus Servo Control app, then press Enter to continue...")
+    # print("\nNow that you have the leg ready to move into calibration position you can click the slider in the control app and use the left and right arrow keys to move the motors.")
+    
+    print("\nNext I am going to show you the target pose (mechanical failure) image for this leg. Move the motor until it matches the pose as closely as possible, then press Enter to continue...")
     image_path = _find_image(image_dir, leg)
     if image_path:
         print(f"Target pose image: {image_path}")
@@ -141,8 +164,34 @@ def _process_leg(
                 print("(Unable to render image in terminal; open it manually.)")
     else:
         print(f"No pose image found for {leg} in {image_dir}.")
-
-    t1_offset, t2_offset = _prompt_offsets(leg, theta1_id, theta2_id)
+    
+    print("Now that you have the motor positions of the leg, move the leg to the mechanical failure position")
+    cur_id = theta1_id
+    print("Press a/d to decrease/increase the motor position")
+    print("Press s to switch motors, Enter to save and continue")
+    while True:
+        cmd = _read_key()
+        if cmd == "a":
+            positions[cur_id] -= 5
+            read_cervo_pos.send_positions(
+                port, baud, [(cur_id, positions[cur_id])], duration_ms=100, verbose=False
+            )
+            print(f"Motor {cur_id}: {positions[cur_id]}")
+        elif cmd == "d":
+            positions[cur_id] += 5
+            read_cervo_pos.send_positions(
+                port, baud, [(cur_id, positions[cur_id])], duration_ms=100, verbose=False
+            )
+            print(f"Motor {cur_id}: {positions[cur_id]}")
+        elif cmd == "s":
+            cur_id = theta1_id if cur_id == theta2_id else theta2_id
+            print(f"Switched to motor {cur_id} (position {positions[cur_id]})")
+        elif cmd in ("\r", "\n"):
+            print(f"Saved motor {theta1_id} position: {positions[theta1_id]}")
+            print(f"Saved motor {theta2_id} position: {positions[theta2_id]}")
+            break
+    # t1_offset, t2_offset = _prompt_offsets(leg, theta1_id, theta2_id)
+    t1_offset, t2_offset = positions[theta1_id], positions[theta2_id]
 
     output_dir.mkdir(parents=True, exist_ok=True)
     output_name = output_name_pattern.format(leg=leg)
