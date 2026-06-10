@@ -35,7 +35,7 @@ char* get_session_filename() {
     struct tm *t = localtime(&now);
 
     if (!base_dir || base_dir[0] == '\0') {
-        base_dir = "/home/cyberus/Andrew/master/imu_data";
+        base_dir = "./imu_data";
     }
 
     strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", t);

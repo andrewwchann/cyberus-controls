@@ -35,10 +35,10 @@ CMD_MULT_SERVO_POS_READ = 0x15
 CMD_SERVO_MOVE = 0x03
 
 GAIT_FILES = {
-    "front_left": "/csv_cut/gait_optimization_output_front_left.csv",
-    "front_right": "/csv_cut/gait_optimization_output_front_right.csv",
-    "back_left": "/csv_cut/gait_optimization_output_back_left.csv",
-    "back_right": "/csv_cut/gait_optimization_output_back_right.csv",
+    "front_left": "gait_optimization_output_front_left.csv",
+    "front_right": "gait_optimization_output_front_right.csv",
+    "back_left": "gait_optimization_output_back_left.csv",
+    "back_right": "gait_optimization_output_back_right.csv",
 }
 
 LEG_SERVO_IDS = {
@@ -229,6 +229,7 @@ def read_hiwonder_positions(args):
 def _find_gait_base_dir():
     base_dir = os.path.dirname(__file__)
     candidates = [
+        os.path.join(base_dir, "new-calibrated-csvs"),
         os.path.join(base_dir, "csv_cut"),
         os.path.join(base_dir, "csv_full"),
         base_dir,
@@ -476,7 +477,7 @@ def send_hiwonder_positions(args):
 def calibrate_servos(
     port=DEFAULT_PORT,
     baud=DEFAULT_BAUD,
-    duration_ms=500,
+    duration_ms=1000,
     tolerance=3,
     only_ids=None,
 ):
@@ -541,24 +542,120 @@ def run_calibration(args):
     )
 
 
-def run_gait(args):
+def _load_gaits_for_legs(legs, stride=1):
+    base_dir = _find_gait_base_dir()
+    gaits = {}
+
+    for leg in legs:
+        if leg not in GAIT_FILES:
+            raise ValueError(f"Unknown leg: {leg}")
+
+        csv_path = os.path.join(base_dir, GAIT_FILES[leg])
+        if not os.path.exists(csv_path):
+            raise FileNotFoundError(f"Missing gait CSV for {leg}: {csv_path}")
+
+        rows = _load_gait_rows(csv_path)
+        rows = rows[::max(stride, 1)]
+
+        if len(rows) < 2:
+            raise ValueError(f"Not enough rows for {leg} (stride={stride})")
+
+        gaits[leg] = rows
+
+    return gaits
+
+
+def _build_gait_servo_positions(gaits, base_percent, legs):
+    servo_positions = []
+
+    for leg in legs:
+        rows = gaits[leg]
+        leg_percent = base_percent % 100.0
+        remapped_percent = _remap_gait_percent(leg_percent, STANCE_PERCENT)
+        pwm_pair = _interpolate_pwm(rows, remapped_percent)
+        if pwm_pair is None:
+            continue
+
+        pwm_t1, pwm_t2 = pwm_pair
+        servo_ids = LEG_SERVO_IDS[leg]
+        servo_positions.append((servo_ids["theta1"], pwm_t1))
+        servo_positions.append((servo_ids["theta2"], pwm_t2))
+
+    return servo_positions
+
+
+def _run_gait_loop(port, baud, gaits, legs, cycle_s, min_step_ms, repeat):
+    steps_per_cycle = max(len(rows) for rows in gaits.values())
+    step_ms = max(int((cycle_s * 1000.0) / steps_per_cycle), min_step_ms)
+
+    print(f"Gait: legs={legs}, cycle_s={cycle_s}, step_ms={step_ms}, repeat={repeat}")
+    for leg in legs:
+        print(f"  {leg}: {len(gaits[leg])} rows")
+
     try:
-        import motor_server
-    except ImportError as exc:
-        print(f"Could not import motor_server: {exc}")
-        return
+        with serial.Serial(port, baud, timeout=0.05) as ser:
+            time.sleep(0.2)
+            ser.reset_input_buffer()
 
-    if not args.leg:
-        legs = ["all"]
-    else:
-        legs = [leg for group in args.leg for leg in group]
+            global_step = 0
 
-    if not legs:
-        print("No legs provided.")
-        return
+            if repeat == 0:
+                print("Running indefinitely. Press Ctrl+C to stop.")
+                try:
+                    while True:
+                        base_percent = (global_step / steps_per_cycle) * 100.0
+                        servo_positions = _build_gait_servo_positions(
+                            gaits, base_percent, legs
+                        )
+                        if servo_positions:
+                            ser.write(build_move_packet(servo_positions, step_ms))
+                            ser.flush()
+                        time.sleep(step_ms / 1000.0)
+                        global_step += 1
+                except KeyboardInterrupt:
+                    print("\nStopped.")
+                return
 
-    if "all" in legs:
-        motor_server.run_gait_cycle_all(
+            total_steps = steps_per_cycle * repeat
+            print(f"Running {repeat} cycle(s), {total_steps + 1} steps.")
+
+            for _ in range(total_steps + 1):
+                base_percent = (global_step / steps_per_cycle) * 100.0
+                servo_positions = _build_gait_servo_positions(
+                    gaits, base_percent, legs
+                )
+                if servo_positions:
+                    ser.write(build_move_packet(servo_positions, step_ms))
+                    ser.flush()
+                time.sleep(step_ms / 1000.0)
+                global_step += 1
+
+    except serial.SerialException as exc:
+        print("Serial error:")
+        print(exc)
+        print()
+        print("Make sure no other process is using the same serial port.")
+
+
+def run_gait_cycle(
+    legs,
+    cycle_s=10.0,
+    port=DEFAULT_PORT,
+    baud=DEFAULT_BAUD,
+    min_step_ms=10,
+    stride=1,
+    repeat=1,
+):
+    gaits = _load_gaits_for_legs(legs, stride)
+    _run_gait_loop(port, baud, gaits, legs, cycle_s, min_step_ms, repeat)
+
+
+def run_gait(args):
+    legs = [leg for group in args.leg for leg in group]
+
+    try:
+        run_gait_cycle(
+            legs,
             cycle_s=args.cycle,
             port=args.port,
             baud=args.baud,
@@ -566,29 +663,8 @@ def run_gait(args):
             stride=args.stride,
             repeat=args.repeat,
         )
-        return
-
-    if len(legs) == 1:
-        motor_server.run_gait_cycle(
-            legs[0],
-            cycle_s=args.cycle,
-            port=args.port,
-            baud=args.baud,
-            min_step_ms=args.min_step,
-            stride=args.stride,
-            repeat=args.repeat,
-        )
-        return
-
-    motor_server.run_gait_cycle_multi(
-        legs,
-        cycle_s=args.cycle,
-        port=args.port,
-        baud=args.baud,
-        min_step_ms=args.min_step,
-        stride=args.stride,
-        repeat=args.repeat,
-    )
+    except (FileNotFoundError, ValueError) as exc:
+        print(exc)
 
 
 def main():
@@ -610,7 +686,7 @@ def main():
     calibrate_parser.add_argument("--duration", type=int, default=500)
 
     gait_parser = subparsers.add_parser("gait", help="Run one gait cycle")
-    gait_parser.add_argument("--leg", action="append", nargs="+")
+    gait_parser.add_argument("--leg", action="append", nargs="+", required=True)
     gait_parser.add_argument("--cycle", type=float, default=10.0)
     gait_parser.add_argument("--min-step", type=int, default=10)
     gait_parser.add_argument("--stride", type=int, default=1)
