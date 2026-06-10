@@ -262,6 +262,15 @@ def main() -> int:
         )
 
     print("Calibration complete.")
+    # print("Moving all legs to gait 0")
+    # for leg in LEG_ORDER:
+    #     servo_ids = read_cervo_pos.LEG_SERVO_IDS[leg]
+    #     theta1_id = servo_ids["theta1"]
+    #     theta2_id = servo_ids["theta2"]
+    #     read_cervo_pos.calibrate_servos(
+    #         duration_ms=1000,
+    #         only_ids=[theta1_id, theta2_id],
+    #     )
     return 0
 
 

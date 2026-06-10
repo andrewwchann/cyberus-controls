@@ -1,2 +1,0 @@
-timestamp(jetson time),bus9_hex,bus10_hex,bus9_raw,bus10_raw,bus9_temp_c,bus10_temp_c
-17:06:47,0x80,0x80,0,0,-10.0,-10.0

@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from collections import deque
 from datetime import datetime
 
@@ -23,11 +24,12 @@ import cv2
 import numpy as np
 
 BASE_DIR = os.path.dirname(__file__)
+PROJECT_DIR = os.path.dirname(BASE_DIR)
 CAM_DIR = BASE_DIR
-IMU_DIR = BASE_DIR
-IMU_DATA_DIR = os.path.join(BASE_DIR, "imu_data")
-IMU_LOGGER_SRC = os.path.join(BASE_DIR, "imu_logger.c")
-IMU_LOGGER_BIN = os.path.join(BASE_DIR, "imu_logger")
+IMU_DIR = os.path.join(PROJECT_DIR, "imu")
+IMU_DATA_DIR = os.path.join(IMU_DIR, "imu_data")
+IMU_LOGGER_SRC = os.path.join(IMU_DIR, "imu_logger.c")
+IMU_LOGGER_BIN = os.path.join(IMU_DIR, "imu_logger")
 IMU_LOGGER_LOCK = threading.Lock()
 IMU_LOGGER_PROCESS = None
 
@@ -809,8 +811,9 @@ def _command_client_loop(conn, addr, serial_state):
                 break
             else:
                 conn.sendall(b"UNKNOWN\n")
-    except OSError:
-        pass
+    except Exception as exc:
+        print(f"[CMD] Command loop error: {exc}")
+        traceback.print_exc()
     finally:
         print(f"[CMD] Client disconnected: {addr}")
         conn.close()

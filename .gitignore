@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+
+# Runtime camera snapshots and recordings
+images/
+recordings/
+frames/
+
+# Video recordings
+*.avi
+*.mp4
+*.mkv
+*.webm
