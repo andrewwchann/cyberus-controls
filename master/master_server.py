@@ -1004,6 +1004,29 @@ def motor_main():
             if ser:
                 ser.close()
 
+def calculate_depth():
+    import stereo_depth as sd
+    while True:
+        time.sleep(1)
+        print("Calculating depth...")
+        # get the latest frames from the cameras
+        frame0 = _cam_state[0]["frame"]
+        frame1 = _cam_state[1]["frame"]
+        # calculate the depth
+        depth, depth_vis = sd.run_live(frame0, frame1)
+        print(f"Depth: {depth}")
+
+        # check if the depth of any object is greater than 1000mm
+        closest = np.min(depth)
+
+        # if the closest object is closer than 1000mm, stop the walk
+        if closest < 1000:
+            print("Stopping walk")
+            WALK_STOP.set()
+        else:
+            if WALKING.is_set():
+                print("Continuing walk")
+                WALK_STOP.clear()
 
 def main():
     # start the capture loop for cam0 and cam1 
@@ -1019,6 +1042,9 @@ def main():
     # start the sensor temperature logger and motor command server
     threading.Thread(target=check_temp, daemon=True).start()
     threading.Thread(target=motor_main, daemon=True).start()
+
+    # start calculating depth
+    threading.Thread(target=calculate_depth, daemon=True).start()
 
     try:
         while True:
